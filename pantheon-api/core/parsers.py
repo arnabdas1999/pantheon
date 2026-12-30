@@ -12,38 +12,31 @@ def extract_search_queries(text: str) -> list[str]:
     return [q.strip() for q in matches if q.strip()]
 
 
+def _closing_brace(text: str, start: int) -> int:
+    """Return the index of the brace that closes the one at start, or -1."""
+    depth = 0
+    for i, ch in enumerate(text[start:], start):
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
 def _extract_json(text: str) -> Optional[dict]:
     """Extract the first JSON object from a text that may contain prose + JSON."""
-    text = text.strip()
-
-    # Try direct parse first
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        pass
-
-    # Strip markdown fences and try again
-    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
-    if fence_match:
-        try:
-            return json.loads(fence_match.group(1).strip())
-        except json.JSONDecodeError:
-            pass
-
-    # Brace-counting: find the outermost { } block (handles arbitrary nesting)
+    decoder = json.JSONDecoder()
     start = text.find("{")
-    if start != -1:
-        depth = 0
-        for i, ch in enumerate(text[start:], start):
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    try:
-                        return json.loads(text[start : i + 1])
-                    except json.JSONDecodeError:
-                        break
+    while start != -1:
+        try:
+            return decoder.raw_decode(text, start)[0]
+        except json.JSONDecodeError:
+            # Skip the whole block, so a part of broken JSON is never returned.
+            # A block that never closes was cut off, and nothing after it is usable.
+            end = _closing_brace(text, start)
+            start = text.find("{", end) if end != -1 else -1
 
     logger.warning("_extract_json failed. Text tail (200 chars): %r", text[-200:])
     return None
